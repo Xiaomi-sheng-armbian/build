@@ -1,0 +1,53 @@
+#!/bin/sh
+# Root helper for the sheng dual-boot switcher (called through pkexec).
+# Only two operations are allowed: read the slot state and set the active
+# boot slot for the next boot. Nothing else is exposed.
+set -eu
+
+QBOOTCTL=/usr/bin/qbootctl
+
+last_char() {
+	tr -d ' _[:space:]' | tail -c 1
+}
+
+cmdline_slot() {
+	slot="unknown"
+	for word in $(cat /proc/cmdline); do
+		case "${word}" in
+			slot_suffix=* | androidboot.slot_suffix=*)
+				s=$(printf '%s' "${word#*=}" | last_char)
+				case "${s}" in
+					a | b) slot="${s}" ;;
+				esac
+				;;
+		esac
+	done
+	printf '%s' "${slot}"
+}
+
+active_slot() {
+	active=$("${QBOOTCTL}" -a 2>/dev/null | last_char) || active=""
+	case "${active}" in
+		a | b) printf '%s' "${active}" ;;
+		*) printf 'unknown' ;;
+	esac
+}
+
+case "${1:-}" in
+	status)
+		printf 'current=%s\n' "$(cmdline_slot)"
+		printf 'active=%s\n' "$(active_slot)"
+		;;
+	set)
+		slot="${2:-}"
+		case "${slot}" in
+			a | b) ;;
+			*) echo "invalid slot '${slot}'" >&2; exit 2 ;;
+		esac
+		"${QBOOTCTL}" -s "${slot}"
+		;;
+	*)
+		echo "usage: $0 status | set a|b" >&2
+		exit 2
+		;;
+esac

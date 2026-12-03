@@ -1,6 +1,7 @@
 # Xiaomi Pad 6S Pro 12.4 — Qualcomm SM8550P (sheng), 12.4" 3K tablet,
 # 8/12/16 GiB RAM, UFS. Mainline Linux port; boots via the stock ABL
-# (Android boot images), no U-Boot involved.
+# (Android boot images). An optional board-specific U-Boot image can be
+# flashed to boot_b instead; it then boots the kernel from the rootfs.
 #
 # Board assets live in packages/bsp/xiaomi-sheng/ (ALSA UCM, WirePlumber DSP
 # config, UCM init, MiPPS charger auth, touch daemon, ABL kernel postinst).
@@ -18,7 +19,7 @@ declare -g HAS_VIDEO_OUTPUT="yes"
 declare -g BOOTCONFIG="none"
 declare -g IMAGE_PARTITION_TABLE="gpt"
 declare -g -a ABL_DTB_LIST=("sm8550-xiaomi-sheng")
-declare -g BOOTIMG_CMDLINE_EXTRA="udmabuf.size_limit_mb=256 quiet loglevel=3"
+declare -g BOOTIMG_CMDLINE_EXTRA="udmabuf.size_limit_mb=256 quiet loglevel=3 androidboot.slot_suffix=_b"
 # Full firmware set: qcom/sm8550/sheng BDF, ath12k WCN7850, qca (Bluetooth),
 # cirrus speaker amps, novatek touch panel, nanosic (keyboard MCU).
 declare -g BOARD_FIRMWARE_INSTALL="-full"
@@ -62,6 +63,19 @@ function post_family_tweaks_bsp__xiaomi-sheng_assets() {
 		$destination/boot/boot.cmd
 	install -Dm644 $SRC/packages/bsp/xiaomi-sheng/boot.scr \
 		$destination/boot/boot.scr
+
+	# Touch dual-boot switcher: GTK4 GUI, pkexec-allowlisted helper, polkit
+	# action and launcher. Slot A is Android, slot B is this Linux install.
+	install -Dm755 $SRC/packages/bsp/xiaomi-sheng/usr/libexec/sheng-slot-helper \
+		$destination/usr/libexec/sheng-slot-helper
+	install -Dm755 $SRC/packages/bsp/xiaomi-sheng/usr/local/bin/sheng-switch \
+		$destination/usr/local/bin/sheng-switch
+	install -Dm644 $SRC/packages/bsp/xiaomi-sheng/usr/share/applications/sheng-switch.desktop \
+		$destination/usr/share/applications/sheng-switch.desktop
+	install -Dm644 $SRC/packages/bsp/xiaomi-sheng/usr/share/polkit-1/actions/org.armbian.sheng-slot.policy \
+		$destination/usr/share/polkit-1/actions/org.armbian.sheng-slot.policy
+	install -Dm644 $SRC/packages/bsp/xiaomi-sheng/usr/share/icons/hicolor/scalable/apps/sheng-switch.svg \
+		$destination/usr/share/icons/hicolor/scalable/apps/sheng-switch.svg
 
 	# Nanosic WN8030 keyboard MCU firmware (hid-nanosic-wn8030 requests it).
 	install -Dm644 $SRC/packages/bsp/xiaomi-sheng/firmware/nanosic/MCU_Upgrade.bin \

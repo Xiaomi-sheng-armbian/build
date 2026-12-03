@@ -19,7 +19,7 @@ if test -z "${rootfstype}" ; then
 	setenv rootfstype ext4
 fi
 
-setenv bootargs "console=tty0 quiet loglevel=3 udmabuf.size_limit_mb=256 root=${rootdev} rootfstype=${rootfstype} rw rootwait ${extraargs}"
+setenv bootargs "console=tty0 quiet loglevel=3 udmabuf.size_limit_mb=256 androidboot.slot_suffix=_b root=${rootdev} rootfstype=${rootfstype} rw rootwait ${extraargs}"
 
 # kernel, device tree, initramfs (uInitrd), then boot
 if test -e ${devtype} ${devnum}:${distro_bootpart} ${prefix}Image ; then

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=切换系统
+Name[en]=Dual Boot
+Comment=在 Android 和 Linux 之间选择下次启动
+Comment[en]=Choose Android or Linux for the next boot
+Exec=/usr/local/bin/sheng-switch
+Icon=sheng-switch
+Terminal=false
+Categories=System;Settings;
+Keywords=dual;boot;slot;switch;android;linux;
+StartupNotify=true

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Sheng Armbian</vendor>
+  <action id="org.armbian.sheng.slot">
+    <description>Switch the active boot slot</description>
+    <description xml:lang="zh_CN">切换下次启动的系统槽位</description>
+    <message>Authentication is required to switch the boot slot</message>
+    <defaults>
+      <allow_anonymous>no</allow_anonymous>
+      <allow_active>yes</allow_active>
+      <allow_inactive>no</allow_inactive>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/sheng-slot-helper</annotate>
+  </action>
+</policyconfig>
