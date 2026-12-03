@@ -115,3 +115,199 @@ jobs:
           path: output/logs/
           retention-days: 7
           if-no-files-found: warn
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - name: Download image artifact
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: sheng-*
+          merge-multiple: true
+
+      - name: Prepare release assets
+        id: prep
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import glob
+          import hashlib
+          import os
+          import sys
+
+          ws = os.environ["GITHUB_WORKSPACE"]
+          art = os.path.join(ws, "artifacts")
+          os.chdir(art)
+
+          for f in glob.glob("*.boot_recovery.img.xz"):
+              os.remove(f)
+
+          rootfs = glob.glob("*.rootfs.img.xz")
+          if len(rootfs) != 1:
+              sys.exit(f"expected one rootfs image, found {rootfs}")
+          img_base = rootfs[0][:-len(".rootfs.img.xz")]
+          os.rename(rootfs[0], "rootfs.img.xz")
+
+          boot = glob.glob("*.boot_sm8550-xiaomi-sheng.img.xz")
+          if len(boot) != 1:
+              sys.exit(f"expected one boot image, found {boot}")
+          os.rename(boot[0], "boot_sheng.img.xz")
+
+          # GitHub caps one release asset at 2 GiB. Split the rootfs if needed.
+          assets = ["rootfs.img.xz"]
+          split_note = ""
+          if os.path.getsize("rootfs.img.xz") > 2_000_000_000:
+              chunk = 1900 * 1024 * 1024
+              with open("rootfs.img.xz", "rb") as src:
+                  for i, data in enumerate(iter(lambda: src.read(chunk), b"")):
+                      with open(f"rootfs.img.xz.part{i}", "wb") as dst:
+                          dst.write(data)
+              os.remove("rootfs.img.xz")
+              assets = sorted(glob.glob("rootfs.img.xz.part*"))
+              split_note = ("rootfs.img.xz is split. Reassemble before flashing: "
+                            "cat rootfs.img.xz.part* > rootfs.img.xz")
+          assets.append("boot_sheng.img.xz")
+
+          def sha256(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as fh:
+                  for block in iter(lambda: fh.read(1 << 20), b""):
+                      h.update(block)
+              return h.hexdigest()
+
+          sums = {a: sha256(a) for a in assets}
+          with open("SHA256SUMS", "w") as fh:
+              for a in assets:
+                  fh.write(f"{sums[a]}  {a}\n")
+          assets.append("SHA256SUMS")
+          with open("ASSETS", "w") as fh:
+              fh.write("\n".join(assets) + "\n")
+
+          def human(n):
+              v = float(n)
+              for unit in ("B", "KiB", "MiB", "GiB"):
+                  if v < 1024 or unit == "GiB":
+                      return f"{int(v)} B" if unit == "B" else f"{v:.1f} {unit}"
+                  v /= 1024
+
+          rows = "\n".join(
+              f"| `{a}` | {human(os.path.getsize(a))} | `{sums[a]}` |"
+              for a in assets if a != "SHA256SUMS"
+          )
+          unpack = split_note or "`xz -dk rootfs.img.xz boot_sheng.img.xz` before flashing."
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+          date = now.strftime("%Y-%m-%d")
+          tag = f"sheng-{now:%Y.%m.%d}-run{os.environ['GITHUB_RUN_NUMBER']}"
+          sha = os.environ["GITHUB_SHA"][:7]
+          run_url = (f"https://github.com/{os.environ['GITHUB_REPOSITORY']}"
+                     f"/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+
+          notes = f"""# sheng experimental image - {date}
+
+          Unofficial Armbian image for the **Xiaomi Pad 6S Pro 12.4** (`sheng`, Qualcomm SM8550P).
+          Mainline Linux, ABL direct boot (no U-Boot). Image: `{img_base}`.
+
+          - build: `Xiaomi-sheng-armbian/build` @ `{sha}` ([workflow run]({run_url}))
+          - auto-published after a successful build of the `sheng` branch
+          - repository uses immutable releases, so every build gets a fresh tag
+
+          ## Assets
+
+          | file | size | sha256 |
+          |---|---|---|
+          {rows}
+
+          {unpack}
+
+          ## Flash (TWRP, slot B)
+
+          ```
+          dd if=boot_sheng.img of=/dev/block/bootdevice/by-name/boot_b bs=1M
+          dd if=rootfs.img     of=/dev/block/bootdevice/by-name/linux  bs=4M
+          dd if=/dev/zero     of=/dev/block/bootdevice/by-name/dtbo_b bs=1M count=24
+          sync
+          ```
+
+          Reboot and select slot B. Slot A (Android) stays untouched; return with slot A.
+
+          ## Hardware status
+
+          - display / GPU, touch, Wi-Fi, Bluetooth, keyboard, speakers, stylus: working
+          - headphones / microphones: UCM devices loaded through ACP; on-device check pending
+
+          ## Known issues
+
+          - camera: mainline `qcom-camss` detects all sensors; raw capture not verified yet
+          - display orientation / auto-rotation not verified yet
+          - stylus: 60/120 Hz only (144 Hz unsupported)
+          - keyboard: on-screen keyboard after detach
+
+          Flash at your own risk. Keep a working Android slot A.
+          """
+
+          with open(os.path.join(ws, "release-notes.md"), "w") as fh:
+              fh.write(notes)
+
+          title = f"sheng {date} - {img_base}"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"tag={tag}\n")
+              fh.write(f"title={title}\n")
+              fh.write(f"img_base={img_base}\n")
+          print(notes)
+          PY
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.prep.outputs.tag }}
+          TITLE: ${{ steps.prep.outputs.title }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            --draft \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "$TITLE" \
+            --notes-file "$GITHUB_WORKSPACE/release-notes.md"
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.prep.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < "$GITHUB_WORKSPACE/artifacts/ASSETS"
+          cd "$GITHUB_WORKSPACE/artifacts"
+          gh release upload "$TAG" "${files[@]}"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.prep.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false
+          url=$(gh release view "$TAG" --json url -q .url)
+          echo "### Release published: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "$url"
+
+      - name: Delete draft release on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.prep.outputs.tag }}
+        run: |
+          if [ -n "${TAG:-}" ]; then
+            gh release delete "$TAG" --yes || true
+          fi
