@@ -55,6 +55,14 @@ function post_family_tweaks_bsp__xiaomi-sheng_assets() {
 	ln -sfv ../../Xiaomi/sheng/Xiaomi-Pad6SPro.conf \
 		$destination/usr/share/alsa/ucm2/conf.d/sm8550/Xiaomi-Pad6SPro.conf
 
+	# U-Boot path: boot script for the ABL->U-Boot chain. The kernel, dtb and
+	# uInitrd stay in /boot of the rootfs partition, so a U-Boot boot needs no
+	# boot image rebuild. The root device is taken from armbianEnv.txt (UUID).
+	install -Dm644 $SRC/packages/bsp/xiaomi-sheng/boot.cmd \
+		$destination/boot/boot.cmd
+	install -Dm644 $SRC/packages/bsp/xiaomi-sheng/boot.scr \
+		$destination/boot/boot.scr
+
 	# Nanosic WN8030 keyboard MCU firmware (hid-nanosic-wn8030 requests it).
 	install -Dm644 $SRC/packages/bsp/xiaomi-sheng/firmware/nanosic/MCU_Upgrade.bin \
 		$destination/usr/lib/firmware/nanosic/MCU_Upgrade.bin
@@ -198,4 +206,31 @@ function post_family_tweaks__xiaomi-sheng_rootfs() {
 	chroot_sdcard systemctl enable sheng-wlan.service
 	chroot_sdcard systemctl enable sheng-diag.service
 	return 0
+}
+
+# ---------------------------------------------------------------------------
+# Fix armbianEnv.txt rootdev after the ABL extension repacked the rootfs.
+# The extension creates a fresh ext4 image with a new UUID and only updates
+# /etc/fstab; armbianEnv.txt would keep the UUID of the discarded image.
+# The U-Boot boot script uses rootdev=UUID=..., so it must match.
+# ---------------------------------------------------------------------------
+function post_build_image__950_xiaomi-sheng_armbianenv_uuid() {
+	[[ -n "${ROOTFS_IMAGE_FILE:-}" && -f "${ROOTFS_IMAGE_FILE}" ]] || return 0
+	local uuid
+	uuid=$(blkid -s UUID -o value "${ROOTFS_IMAGE_FILE}") || return 0
+	[[ -n "${uuid}" ]] || return 0
+
+	local workdir
+	workdir=$(mktemp -d)
+	if ! debugfs -R "cat /boot/armbianEnv.txt" "${ROOTFS_IMAGE_FILE}" > "${workdir}/armbianEnv.txt" 2>/dev/null; then
+		rm -rf "${workdir}"
+		return 0
+	fi
+	sed -i "s|^rootdev=.*|rootdev=UUID=${uuid}|" "${workdir}/armbianEnv.txt"
+	debugfs -w -R "rm /boot/armbianEnv.txt" "${ROOTFS_IMAGE_FILE}" >/dev/null 2>&1 || true
+	debugfs -w -R "write ${workdir}/armbianEnv.txt /boot/armbianEnv.txt" "${ROOTFS_IMAGE_FILE}" >/dev/null 2>&1
+	debugfs -w -R "sif /boot/armbianEnv.txt mode 0100644" "${ROOTFS_IMAGE_FILE}" >/dev/null 2>&1 || true
+	e2fsck -p -f "${ROOTFS_IMAGE_FILE}" >/dev/null 2>&1 || true
+	display_alert "armbianEnv rootdev set" "${uuid}" "info"
+	rm -rf "${workdir}"
 }

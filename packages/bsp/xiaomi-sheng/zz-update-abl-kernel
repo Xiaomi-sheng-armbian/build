@@ -1,5 +1,13 @@
 #!/bin/bash
 set -ex
+
+# U-Boot path: only the ABL boot image passes slot_suffix= on the kernel
+# command line. When the system was booted by U-Boot from /boot, boot_b holds
+# U-Boot itself; overwriting it with an ABL kernel image would break the boot.
+if ! grep -q 'slot_suffix=' /proc/cmdline; then
+	echo "Booted via U-Boot: /boot is authoritative, not updating the boot partition."
+	exit 0
+fi
 # Debian kernel hooks pass the kernel version as the first argument.
 # Fall back to the newest installed kernel when invoked manually without it,
 # so wildcard expansion never matches multiple kernel versions (see armbian/build#10108).
